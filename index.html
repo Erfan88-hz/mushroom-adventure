@@ -111,6 +111,7 @@ button.danger{background:var(--cap);color:#fff;box-shadow:0 5px 0 var(--cap2)}
 .pad{gap:8px}.padright{gap:10px;align-items:flex-end}
 @media(max-height:480px){.touchbtn{width:54px;height:54px;font-size:20px}.touchbtn.jump{width:66px;height:66px;font-size:15px}.pad{gap:6px}.padright{gap:8px}.pill{padding:3px 7px;font-size:11px}}
 @media(max-height:360px){.touchbtn{width:48px;height:48px}.touchbtn.jump{width:58px;height:58px}}
+.resultbox{max-height:100%;overflow-y:auto;touch-action:pan-y}
 </style>
 </head>
 <body>
@@ -220,7 +221,58 @@ function tone(freq=440,dur=.1,type='sine',vol=.08,slide=0){if(!save.settings.sfx
 function sfx(type){const m={jump:[390,.13,'square',.06,250],coin:[920,.12,'sine',.09,500],hit:[150,.18,'sawtooth',.08,-90],break:[230,.12,'triangle',.08,-120],power:[520,.32,'sine',.09,650],fire:[300,.17,'sawtooth',.06,500],stomp:[180,.1,'triangle',.08,-60],win:[660,.45,'sine',.08,500],hurt:[220,.35,'sawtooth',.08,-150],boss:[90,.35,'sawtooth',.1,100]};const v=m[type];if(v)tone(...v)}
 function startMusic(){stopMusic();if(!save.settings.musicOn||save.settings.music===0)return;const a=audio();if(!a)return;const scales=[[392,494,587,784,587,494,440,494],[330,392,494,587,494,392,330,294],[294,370,440,587,440,370,330,370],[440,523,659,784,659,523,494,523],[196,247,294,370,294,247,220,247],[330,440,523,659,523,440,392,440],[392,523,659,880,659,523,587,659],[220,262,330,392,330,262,247,294]];const sc=scales[Math.max(0,Math.min(7,currentLevel-1))]||scales[0];musicTimer=setInterval(()=>{if(paused||screen!=='game'||!save.settings.musicOn)return;const f=sc[musicStep++%sc.length],o=a.createOscillator(),g=a.createGain();o.type='triangle';o.frequency.value=f;g.gain.value=.018*save.settings.music/100;g.gain.setTargetAtTime(0,a.currentTime+.12,.08);o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.23)},230)}
 function stopMusic(){if(musicTimer)clearInterval(musicTimer);musicTimer=null}
-function showScreen(id){['menu','worldScreen','levelScreen','settingsScreen','helpScreen','recordsScreen'].forEach(x=>$(x).style.display=x===id?'flex':'none');screen=id==='menu'?'menu':id==='worldScreen'?'worlds':id==='levelScreen'?'levels':id==='settingsScreen'?'settings':id==='helpScreen'?'help':'records';$('hud').style.display=screen==='game'?'flex':'none';$('mobile').style.display=screen==='game'&&save.settings.touchOn&&TOUCH?'flex':'none';menuDirty=true;if(id==='menu')updateMenuProgress();}
+function showScreen(id){['menu','worldScreen','levelScreen','settingsScreen','helpScreen','recordsScreen'].forEach(x=>$(x).style.display=x===id?'flex':'none');screen=id==='menu'?'menu':id==='worldScreen'?'worlds':id==='levelScreen'?'levels':id==='settingsScreen'?'settings':id==='helpScreen'?'help':'records';$('hud').style.display=screen==='game'?'flex':'none';$('mobile').style.display=screen==='game'&&save.settings.touchOn&&TOUCH?'flex':'none';menuDirty=true;if(id==='menu')updateMenuProgress();syncBack();}
+// Eitaa navigation: the in-game Back action must NEVER leave the game.
+const eitaaApp=window.Eitaa&&window.Eitaa.WebApp;
+const backBtn=eitaaApp&&eitaaApp.BackButton;
+let lastBackAt=0;
+function syncBack(){
+ try{
+  // Keep Eitaa's native Back control visible even on the main menu.
+  // Hiding it on the menu can let the host interpret Back as an app-close action.
+  if(backBtn&&typeof backBtn.show==='function')backBtn.show();
+ }catch(e){console.warn('Eitaa BackButton unavailable',e)}
+}
+function goBack(){
+ const now=Date.now();
+ if(now-lastBackAt<250)return;
+ lastBackAt=now;
+ if(screen==='game'){
+  // Back during play pauses; another Back while paused or on the result screen
+  // stays inside the game instead of navigating to the main menu or closing it.
+  if($('resultOverlay').style.display==='flex'){
+   toast('نتیجه این مرحله باز است؛ برای ادامه یکی از گزینه‌ها را انتخاب کن.');
+   return;
+  }
+  if(!paused)togglePause(true);
+  else toast('بازی متوقف است؛ برای خروج از این مرحله از گزینه «منوی اصلی» استفاده کن.');
+  return;
+ }
+ if(screen==='levels'){
+  makeWorldCards();
+  showScreen('worldScreen');
+ }else if(screen==='worlds'||screen==='settings'||screen==='help'||screen==='records'){
+  showScreen('menu');
+ }
+}
+try{
+ // Bind the official Eitaa header Back button to in-app navigation only.
+ if(backBtn&&typeof backBtn.onClick==='function')backBtn.onClick(goBack);
+ // Android/WebView Back may be delivered as browser history navigation rather
+ // than as Eitaa's BackButton event. Keep a history guard entry and restore it
+ // after every popstate so the WebView does not leave this single-page game.
+ try{
+  history.replaceState(Object.assign({},history.state||{},{__gharچستانBase:true}),'',location.href);
+  history.pushState({__gharchestanBackGuard:true},'',location.href);
+  window.addEventListener('popstate',function(){
+   try{history.pushState({__gharchestanBackGuard:true},'',location.href)}catch(_e){}
+   goBack();
+  });
+ }catch(historyError){console.warn('Browser Back guard unavailable',historyError)}
+ // Ask the Eitaa host to confirm before closing the mini-app. This is a
+ // second safety layer; the history guard above handles normal WebView Back.
+ if(eitaaApp&&typeof eitaaApp.enableClosingConfirmation==='function')eitaaApp.enableClosingConfirmation();
+}catch(e){console.warn('Could not initialize Eitaa Back handling',e)}
 function toast(msg){const t=$('toast');t.textContent=msg;t.style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.style.display='none'},2200)}
 function buzz(ms){if(navigator.vibrate&&TOUCH&&save.settings.touchOn)try{navigator.vibrate(ms)}catch(e){}}
 function persist(){
@@ -252,17 +304,17 @@ function makeLevels(){
 function updateRecords(){
  const c=$('recordsContent');c.innerHTML='';const completed=save.completed.length;
  const bestValues=Object.values(save.best||{}).filter(Number.isFinite);
- const data=[['🏅 بالاترین امتیاز',fa(save.score||0)],['🪙 مجموع سکه‌ها',fa(save.totalCoins||0)],['🗺️ زمین‌های بازشده',`${fa(save.unlocked||1)} / ۸`],['🏁 زمین‌های فتح‌شده',`${fa(completed)} / ۸`],['⚡ دستاوردها',`${fa(save.achievements.length)} / ۶`],['⏱️ بهترین زمان',bestValues.length?fa(Math.min(...bestValues))+' ثانیه':'هنوز ثبت نشده']];
+ const data=[['🏅 بالاترین امتیاز',fa(save.score||0)],['🪙 مجموع سکه‌ها',fa(save.totalCoins||0)],['🗺️ زمین‌های بازشده',`${fa(save.unlocked||1)} / ۸`],['🏁 زمین‌های فتح‌شده',`${fa(completed)} / ۸`],['⚡ دستاوردها',`${fa(save.achievements.length)} / ۴`],['⏱️ بهترین زمان',bestValues.length?fa(Math.min(...bestValues))+' ثانیه':'هنوز ثبت نشده']];
  data.forEach(x=>{const d=document.createElement('div');d.className='feature';d.innerHTML=`<b>${x[0]}</b><small>${x[1]}</small>`;c.appendChild(d)});
 }
 function settingsToUI(){const s=save.settings;$('musicVol').value=s.music;$('sfxVol').value=s.sfx;$('musicVal').textContent=fa(s.music)+'٪';$('sfxVal').textContent=fa(s.sfx)+'٪';$('musicOn').checked=s.musicOn;$('sfxOn').checked=s.sfxOn;$('quality').value=s.quality;$('touchOn').checked=s.touchOn}
 $('musicVol').oninput=e=>{$('musicVal').textContent=fa(+e.target.value)+'٪'};$('sfxVol').oninput=e=>{$('sfxVal').textContent=fa(+e.target.value)+'٪'};
-$('saveSettings').onclick=()=>{save.settings={music:+$('musicVol').value,sfx:+$('sfxVol').value,musicOn:$('musicOn').checked,sfxOn:$('sfxOn').checked,quality:$('quality').value,touchOn:$('touchOn').checked};persist();resize();toast('تنظیمات ذخیره شد');if(screen==='game')startMusic();else showScreen('menu')};
+$('saveSettings').onclick=()=>{save.settings={music:+$('musicVol').value,sfx:+$('sfxVol').value,musicOn:$('musicOn').checked,sfxOn:$('sfxOn').checked,quality:$('quality').value,touchOn:$('touchOn').checked};try{localStorage.setItem('afsaaneSave',JSON.stringify(save))}catch(e){}resize();toast('تنظیمات ذخیره شد');if(screen==='game')startMusic();else showScreen('menu')};
 $('fullscreenBtn').onclick=()=>{if(!document.fullscreenElement)document.documentElement.requestFullscreen?.();else document.exitFullscreen?.()};
 $('startBtn').onclick=()=>startLevel(Math.max(1,Math.min(8,save.unlocked||1)));$('continueBtn').onclick=()=>{if(save.hasStarted)startLevel(Math.max(1,Math.min(8,save.last||save.unlocked||1)))};$('worldBtn').onclick=()=>{makeWorldCards();showScreen('worldScreen')};$('levelsBack').onclick=()=>{makeWorldCards();showScreen('worldScreen')};$('settingsBtn').onclick=()=>{settingsToUI();showScreen('settingsScreen')};$('helpBtn').onclick=()=>showScreen('helpScreen');$('recordsBtn').onclick=()=>{updateRecords();showScreen('recordsScreen')};document.querySelectorAll('[data-home]').forEach(b=>b.onclick=()=>showScreen('menu'));
 $('clearRecords').onclick=()=>{if(confirm('همه ذخیره‌ها و رکوردها پاک شوند؟')){save={version:2,unlocked:1,completed:[],score:0,coins:0,totalCoins:0,best:{},achievements:[],last:1,hasStarted:false,settings:save.settings};score=0;coinsCount=0;currentLevel=1;try{localStorage.setItem('afsaaneSave',JSON.stringify(save))}catch(e){}makeWorldCards();makeLevels();updateRecords();updateMenuProgress();toast('ذخیره‌ها و رکوردها پاک شدند')}};
 function levelData(n){const wi=n-1,within=0;return{n,wi,within,width:3900+wi*180,theme:worlds[wi],difficulty:1+wi*.18,boss:n===8,night:wi===4||wi===7,water:wi===5,ice:wi===3,desert:wi===2,sky:wi===6}}
-function startLevel(n){currentLevel=Math.max(1,Math.min(8,n));level=levelData(currentLevel);score=0;coinsCount=0;lives=3;timeLeft=180+Math.min(30,level.wi*4);levelTime=0;lastPersist=0;paused=false;gameOver=false;win=false;invincible=0;shake=0;particles=[];projectiles=[];entities=[];moving=[];platforms=[];blocks=[];coins=[];enemies=[];boss=null;checkpoint=null;camera={x:0,y:0};acc=0;player={x:70,y:250,w:34,h:48,vx:0,vy:0,face:1,onGround:false,coyote:0,jumpBuffer:0,jumpMin:0,ride:null,speedT:0,anim:0,state:'idle',power:null,powerTime:0,shield:0,fireCooldown:0,airBoost:0,small:false,dead:false};$('pauseOverlay').style.display='none';$('resultOverlay').style.display='none';combo=0;buildLevel();showScreen('menu');screen='game';$('menu').style.display='none';['worldScreen','levelScreen','settingsScreen','helpScreen','recordsScreen'].forEach(id=>$(id).style.display='none');$('hud').style.display='flex';$('mobile').style.display=save.settings.touchOn&&TOUCH?'flex':'none';$('levelname').textContent=`${level.theme.name} · زمین ${fa(currentLevel)} از ۸`;updateHUD();startMusic();audio();last=performance.now();acc=0;if(TOUCH){const d=document.documentElement;(d.requestFullscreen&&!document.fullscreenElement?d.requestFullscreen():Promise.reject()).then(()=>window.screen.orientation.lock('landscape')).catch(()=>{})}persist()}
+function startLevel(n){currentLevel=Math.max(1,Math.min(8,n));level=levelData(currentLevel);score=0;coinsCount=0;lives=3;timeLeft=180+Math.min(30,level.wi*4);levelTime=0;lastPersist=0;paused=false;gameOver=false;win=false;invincible=0;shake=0;particles=[];projectiles=[];entities=[];moving=[];platforms=[];blocks=[];coins=[];enemies=[];boss=null;checkpoint=null;camera={x:0,y:0};acc=0;player={x:70,y:250,w:34,h:48,vx:0,vy:0,face:1,onGround:false,coyote:0,jumpBuffer:0,jumpMin:0,ride:null,speedT:0,anim:0,state:'idle',power:null,powerTime:0,shield:0,fireCooldown:0,airBoost:0,small:false,dead:false};$('pauseOverlay').style.display='none';$('resultOverlay').style.display='none';combo=0;buildLevel();showScreen('menu');screen='game';$('menu').style.display='none';['worldScreen','levelScreen','settingsScreen','helpScreen','recordsScreen'].forEach(id=>$(id).style.display='none');$('hud').style.display='flex';$('mobile').style.display=save.settings.touchOn&&TOUCH?'flex':'none';$('levelname').textContent=`${level.theme.name} · زمین ${fa(currentLevel)} از ۸`;updateHUD();startMusic();audio();syncBack();last=performance.now();acc=0;if(TOUCH){const d=document.documentElement;(d.requestFullscreen&&!document.fullscreenElement?d.requestFullscreen():Promise.reject()).then(()=>window.screen.orientation.lock('landscape')).catch(()=>{})}persist()}
 function buildLevel(){const L=level.width,base=VH-76;level.floorY=base;platforms.push({x:0,y:base,w:L,h:180,kind:'ground'});const rng=(seed)=>()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};const rand=rng(currentLevel*982451653);
  // platform sequence with safe reachable gaps and rising challenge
  let x=300;while(x<L-350){const gap=65+rand()*45,w=90+rand()*105,y=base-(70+rand()*28);platforms.push({x:x+gap,y,w,h:18,kind:'platform',moving:rand()<.22});if(platforms[platforms.length-1].moving){platforms[platforms.length-1].baseY=base-84-rand()*8;platforms[platforms.length-1].amp=10+rand()*6;platforms[platforms.length-1].phase=rand()*6;moving.push(platforms[platforms.length-1])}
@@ -291,9 +343,9 @@ let hudC=[-1,-1,-1,-1];function updateHUD(){const a=[score|0,coinsCount,lives,Ma
 function addScore(n){score+=n;save.score=Math.max(save.score,score)}
 function particle(x,y,color,count=8,power=180){count=Math.min(count,Math.max(0,60-particles.length));for(let i=0;i<count;i++){const a=Math.random()*Math.PI*2,s=40+Math.random()*power;particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-40,life:.35+Math.random()*.55,max:.9,size:2+Math.random()*5,color})}}
 function collectCoin(c){if(c.taken)return;c.taken=true;coinsCount++;save.totalCoins=(save.totalCoins||0)+1;addScore(c.secret?250:100);sfx('coin');particle(c.x,c.y,'#ffe66c',8,130);if(coinsCount%20===0){lives++;toast('جان اضافه گرفتی! ❤️')}if(!save.achievements.includes('coin'))save.achievements.push('coin')}
-function hurt(){if(invincible>0||player.dead)return;if(player.shield){player.shield=0;invincible=1.2;particle(player.x+player.w/2,player.y+20,'#8eeeff',18,220);sfx('power');return}if(player.power==='mushroom'&&!player.small){player.small=true;player.h=35;player.y+=13;player.power=null;invincible=1.3;sfx('hurt');return}lives--;combo=0;buzz(45);invincible=1.8;player.vy=-380;player.vx=-player.face*220;shake=12;sfx('hurt');particle(player.x+player.w/2,player.y+player.h/2,'#ff7799',14,220);if(lives<=0){player.dead=true;{const pp=player;setTimeout(()=>{if(player===pp)showResult(false)},650)}}updateHUD()}
-function usePower(){if(!player||player.dead)return;if(player.power==='fire'&&player.fireCooldown<=0){if(projectiles.length>=5)projectiles.shift();projectiles.push({x:player.x+(player.face>0?player.w:-12),y:player.y+player.h*.45,vx:player.face*430,vy:-90,life:1.6});player.fireCooldown=.35;sfx('fire')}else if(player.power==='star'){player.powerTime=Math.max(player.powerTime,3);invincible=Math.max(invincible,3);sfx('power')}else if(player.power==='feather'){player.airBoost=1.8;player.vy=Math.min(player.vy,-400);sfx('power')}else if(player.power==='speed'){player.speedT=6;player.power=null;sfx('power')}else if(player.power==='mushroom'){player.small=false;player.h=48;player.y-=13;player.powerTime=1.5;sfx('power')}else if(player.power==='shield'){player.shield=1;player.power=null;sfx('power')}else toast('فعلاً قدرتی برای استفاده نداری')}
-function update(dt){if(screen!=='game'||paused||gameOver||!player||player.dead)return;levelTime+=dt;timeLeft-=dt;if(timeLeft<=0){timeLeft=0;hurt();if(lives>0)timeLeft=30}
+function hurt(){if(invincible>0||player.dead)return;if(player.shield){player.shield=0;invincible=1.2;particle(player.x+player.w/2,player.y+20,'#8eeeff',18,220);sfx('power');return}if(player.power==='mushroom'&&!player.small){player.small=true;player.h=35;player.y+=13;player.power=null;invincible=1.3;sfx('hurt');return}lives--;combo=0;buzz(45);invincible=1.8;player.vy=-380;player.vx=-player.face*220;shake=12;sfx('hurt');particle(player.x+player.w/2,player.y+player.h/2,'#ff7799',14,220);if(lives<=0){player.dead=true;{const pp=player;setTimeout(()=>{if(player===pp&&screen==='game'&&!gameOver)showResult(false)},650)}}updateHUD()}
+function usePower(){if(!player||player.dead)return;if(player.power==='fire'&&player.fireCooldown<=0){if(projectiles.length>=5)projectiles.shift();projectiles.push({x:player.x+(player.face>0?player.w:-12),y:player.y+player.h*.45,vx:player.face*430,vy:-90,life:1.6});player.fireCooldown=.35;sfx('fire')}else if(player.power==='star'){player.powerTime=Math.max(player.powerTime,3);invincible=Math.max(invincible,3);sfx('power')}else if(player.power==='feather'){player.airBoost=1.8;player.vy=Math.min(player.vy,-400);sfx('power')}else if(player.power==='speed'){player.speedT=6;player.power=null;sfx('power')}else if(player.power==='mushroom'){if(player.small){player.small=false;player.h=48;player.y-=13}player.powerTime=1.5;sfx('power')}else if(player.power==='shield'){player.shield=1;player.power=null;sfx('power')}else if(player.power==='jump')toast('پرش بلند همیشه فعال است');else toast('فعلاً قدرتی برای استفاده نداری')}
+function update(dt){if(getComputedStyle($('rotate')).display!=='none'&&screen==='game'){if(!paused&&!gameOver&&!player.dead)togglePause(true);return}if(screen!=='game'||paused||gameOver||!player||player.dead)return;levelTime+=dt;timeLeft-=dt;if(timeLeft<=0){timeLeft=0;invincible=0;player.shield=0;if(player.power==='mushroom')player.power=null;hurt();if(lives>0)timeLeft=30}
  if(invincible>0)invincible-=dt;if(player.powerTime>0){player.powerTime-=dt;if(player.powerTime<=0&&player.power==='star'){player.power=null}}if(player.airBoost>0)player.airBoost-=dt;if(player.speedT>0)player.speedT-=dt;if(player.fireCooldown>0)player.fireCooldown-=dt;if(shake>0)shake*=Math.pow(.02,dt);
  for(const p of moving){p.phase+=dt*(1.2+level.wi*.1);p.y=p.baseY+Math.sin(p.phase)*p.amp}
  const left=keys.ArrowLeft||keys.KeyA||touch.left,right=keys.ArrowRight||keys.KeyD||touch.right,run=keys.ShiftLeft||keys.ShiftRight||touch.run,jump=keys.Space||keys.ArrowUp||keys.KeyW||touch.jump;
@@ -318,7 +370,7 @@ function update(dt){if(screen!=='game'||paused||gameOver||!player||player.dead)r
  if(e.x<100||e.x>level.width-150||Math.abs(e.x-e.home)>(e.flyer?170:120))e.vx=Math.abs(e.vx)*(e.x>e.home?-1:1);
  if(rect(player.x,player.y,player.w,player.h,e.x,e.y,e.w,e.h)){if(player.vy>80&&oldY+player.h<=e.y+14){e.alive=false;player.vy=jump?-560:-430;combo++;addScore(250*Math.min(combo,5));if(combo>1)toast('کمبو ×'+fa(Math.min(combo,5))+' 🔥');buzz(12);sfx('stomp');particle(e.x+e.w/2,e.y+e.h/2,'#ffdd87',10,160)}else if(player.power==='star'){e.alive=false;addScore(150)}else hurt()}
  }
- if(boss&&boss.alive){boss.phase+=dt;boss.hit=Math.max(0,boss.hit-dt);boss.x+=boss.vx*dt;if(boss.x<level.width-800||boss.x>level.width-260)boss.vx*=-1;boss.y=level.floorY-boss.h-(Math.sin(boss.phase*2)>0.8?35:0);if(boss.hit<=0&&rect(player.x,player.y,player.w,player.h,boss.x,boss.y,boss.w,boss.h)){if(player.vy>80&&oldY+player.h<=boss.y+18){boss.hp--;boss.hit=.3;player.vy=-500;addScore(600);sfx('boss');particle(boss.x+boss.w/2,boss.y+20,'#ff6e72',14,220);if(boss.hp<=0){boss.alive=false;addScore(2500);sfx('win');toast('نگهبان شکست خورد!')}}else if(player.power==='star'){boss.hp-=.04}else hurt()}}
+ if(boss&&boss.alive){boss.phase+=dt;boss.hit=Math.max(0,boss.hit-dt);boss.x+=boss.vx*dt;if(boss.x<level.width-800||boss.x>level.width-260)boss.vx*=-1;boss.y=level.floorY-boss.h-(Math.sin(boss.phase*2)>0.8?35:0);if(boss.hit<=0&&rect(player.x,player.y,player.w,player.h,boss.x,boss.y,boss.w,boss.h)){if(player.vy>80&&oldY+player.h<=boss.y+18){boss.hp--;boss.hit=.3;player.vy=-500;addScore(600);sfx('boss');particle(boss.x+boss.w/2,boss.y+20,'#ff6e72',14,220);if(boss.hp<=0){boss.alive=false;addScore(2500);sfx('win');toast('نگهبان شکست خورد!')}}else if(player.power==='star'){boss.hp-=.04;if(boss.hp<=0){boss.alive=false;addScore(2500);sfx('win');toast('نگهبان شکست خورد!')}}else hurt()}}
  for(const p of projectiles){p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=500*dt;for(const e of enemies){if(e.alive&&rect(p.x,p.y,14,14,e.x,e.y,e.w,e.h)){e.alive=false;p.life=0;addScore(200);particle(e.x,e.y,'#ff974d',8,150)}}if(boss&&boss.alive&&rect(p.x,p.y,14,14,boss.x,boss.y,boss.w,boss.h)){boss.hp--;boss.hit=.25;p.life=0;addScore(100);if(boss.hp<=0){boss.alive=false;addScore(2500);sfx('win')}}}projectiles=projectiles.filter(p=>p.life>0&&p.x>camera.x-100&&p.x<camera.x+VW+100);
  for(const h of entities){h.phase+=dt;if(rect(player.x,player.y,player.w,player.h,h.x,h.y,h.w,h.h))hurt()}
  if(boss&&boss.alive&&player.x+player.w>level.width-175){player.x=level.width-175-player.w;player.vx=0}
@@ -332,14 +384,21 @@ function update(dt){if(screen!=='game'||paused||gameOver||!player||player.dead)r
 }
 function hitBlock(b){if(b.anim>0)return;b.anim=.22;if(b.used){sfx('break');particle(b.x+b.w/2,b.y,'#d6b48b',8,110);return}b.used=true;if(b.kind==='power'){const powers=['mushroom','fire','shield','star','speed','jump','feather'];player.power=powers[(currentLevel+b.x|0)%powers.length];player.powerTime=player.power==='star'?7:8;if(player.power==='star')invincible=Math.max(invincible,7);if(player.power==='mushroom'&&player.small){player.small=false;player.h=48;player.y-=13}buzz(10);particle(b.x+15,b.y-8,'#ffdd64',14,170);toast(({mushroom:'🍄 قدرت رشد',fire:'🔥 قدرت آتش',shield:'🛡 سپر محافظ',star:'⭐ ستاره جادویی',speed:'⚡ سرعت ویژه',jump:'🪽 پرش بلند',feather:'🪶 پرش شناور'})[player.power]);sfx('power')}else{coinsCount++;save.totalCoins=(save.totalCoins||0)+1;addScore(100);sfx('coin');particle(b.x+15,b.y,'#ffe66c',8,120)}}
 function finishLevel(){if(win||gameOver)return;win=true;const bonus=Math.max(0,Math.floor(timeLeft))*10;lastStars=1+(lives>=3?1:0)+(timeLeft>=90?1:0);save.stars=save.stars||{};save.stars[currentLevel]=Math.max(save.stars[currentLevel]||0,lastStars);addScore(1000+bonus);if(!save.completed.includes(currentLevel))save.completed.push(currentLevel);save.unlocked=Math.max(save.unlocked,Math.min(8,currentLevel+1));save.last=Math.min(8,currentLevel+1);save.best[currentLevel]=Math.min(save.best[currentLevel]||Infinity,Math.floor(levelTime));if(!save.achievements.includes('first'))save.achievements.push('first');if(save.completed.length>=4&&!save.achievements.includes('four'))save.achievements.push('four');if(save.completed.length===8&&!save.achievements.includes('all'))save.achievements.push('all');persist();makeWorldCards();makeLevels();sfx('win');showResult(true,bonus)}
-function showResult(success,bonus=0){gameOver=true;touch={};keys={};draw();stopMusic();$('mobile').style.display='none';$('resultOverlay').style.display='flex';$('resultIcon').textContent=success?'🏆':'💫';$('resultTitle').textContent=success?'مرحله تکمیل شد!':'این بار نشد!';$('resultText').textContent=success?`${'⭐'.repeat(lastStars)} آفرین قهرمان! زمین ${fa(currentLevel)} از ۸ یعنی ${worlds[level.wi].name} را فتح کردی. ${currentLevel<8?'زمین بعدی برایت باز شد!':'این آخرین زمین بود؛ ماجراجویی را کامل کردی!'} امتیاز زمان: ${fa(bonus)} · امتیاز این مرحله: ${fa(score)}`:`جان‌ها تمام شد. نگران نباش؛ با یک تلاش تازه می‌توانی بهتر عمل کنی. امتیاز این تلاش: ${fa(score)}`;$('nextBtn').style.display=success&&currentLevel<8?'inline-block':'none';if(success&&currentLevel===8){$('resultTitle').textContent='افسانه قارچستان کامل شد!';$('resultText').textContent='هر ۸ زمین را فتح کردی و نگهبان نهایی را شکست دادی. تو قهرمان قارچستان هستی!'}$('resultRetry').textContent=success?'بازی دوباره':'تلاش دوباره';
+function showResult(success,bonus=0){gameOver=true;paused=false;$('pauseOverlay').style.display='none';touch={};keys={};draw();stopMusic();$('mobile').style.display='none';$('resultOverlay').style.display='flex';$('resultIcon').textContent=success?'🏆':'💫';$('resultTitle').textContent=success?'مرحله تکمیل شد!':'این بار نشد!';$('resultText').textContent=success?`${'⭐'.repeat(lastStars)} آفرین قهرمان! زمین ${fa(currentLevel)} از ۸ یعنی ${worlds[level.wi].name} را فتح کردی. ${currentLevel<8?'زمین بعدی برایت باز شد!':'این آخرین زمین بود؛ ماجراجویی را کامل کردی!'} امتیاز زمان: ${fa(bonus)} · امتیاز این مرحله: ${fa(score)}`:`جان‌ها تمام شد. نگران نباش؛ با یک تلاش تازه می‌توانی بهتر عمل کنی. امتیاز این تلاش: ${fa(score)}`;$('nextBtn').style.display=success&&currentLevel<8?'inline-block':'none';if(success&&currentLevel===8){$('resultTitle').textContent='افسانه قارچستان کامل شد!';$('resultText').textContent='هر ۸ زمین را فتح کردی و نگهبان نهایی را شکست دادی. تو قهرمان قارچستان هستی!'}$('resultRetry').textContent=success?'بازی دوباره':'تلاش دوباره';
  $('resultText').innerHTML=(success?'<div class="rstars">'+(currentLevel<8?'⭐'.repeat(lastStars):'👑')+'</div>':'')+(success?(currentLevel<8?`زمین ${fa(currentLevel)} فتح شد؛ زمین بعدی باز شد.`:'هر ۸ زمین را فتح کردی؛ تو قهرمان قارچستان هستی!'):'جان‌ها تمام شد؛ یک بار دیگر امتحان کن.')+`<div class="rstats"><div><small>امتیاز نهایی</small><b>${fa(score)}</b></div><div><small>سکه</small><b>${fa(coinsCount)}</b></div><div><small>زمان</small><b>${fa(levelTime)}″</b></div>${success?`<div><small>پاداش زمان</small><b>${fa(bonus)}</b></div>`:''}</div>`;
  const f=success&&currentLevel<8?$('nextBtn'):$('resultRetry');setTimeout(()=>{if(gameOver)f.focus({preventScroll:true})},350);}
 $('nextBtn').onclick=()=>{if(currentLevel>=8||!save.completed.includes(currentLevel))return;$('resultOverlay').style.display='none';startLevel(Math.min(8,currentLevel+1))};$('resultRetry').onclick=()=>{$('resultOverlay').style.display='none';startLevel(currentLevel)};$('resultHome').onclick=()=>{$('resultOverlay').style.display='none';paused=false;showScreen('menu');stopMusic()};
 function togglePause(force){if(screen!=='game'||gameOver)return;paused=force===undefined?!paused:force;if(paused){keys={};touch={};}$('pauseOverlay').style.display=paused?'flex':'none';if(paused)stopMusic();else startMusic()}
 $('pauseBtn').onclick=()=>togglePause();$('resumeBtn').onclick=()=>togglePause(false);$('pauseRestart').onclick=()=>{$('pauseOverlay').style.display='none';startLevel(currentLevel)};$('pauseHome').onclick=()=>{$('pauseOverlay').style.display='none';paused=false;stopMusic();showScreen('menu')};$('restartBtn').onclick=()=>startLevel(currentLevel);
 function rect(x,y,w,h,X,Y,W,H){return x<X+W&&x+w>X&&y<Y+H&&y+h>Y}function rectCircle(x,y,w,h,cx,cy,r){const xx=Math.max(x,Math.min(cx,x+w)),yy=Math.max(y,Math.min(cy,y+h));return (cx-xx)**2+(cy-yy)**2<r*r}
-addEventListener('keydown',e=>{if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();if(!keys[e.code]&&['Space','ArrowUp','KeyW'].includes(e.code))keys._jumpPressed=true;keys[e.code]=true;if(e.code==='Escape')togglePause();if(e.code==='KeyR'&&screen==='game')startLevel(currentLevel);if((e.code==='KeyX'||e.code==='KeyK')&&!e.repeat)usePower()});
+addEventListener('keydown',e=>{
+ if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Escape','Backspace'].includes(e.code))e.preventDefault();
+ if(!keys[e.code]&&['Space','ArrowUp','KeyW'].includes(e.code))keys._jumpPressed=true;
+ keys[e.code]=true;
+ if((e.code==='Escape'||e.code==='Backspace')&&screen==='game')goBack();
+ if(e.code==='KeyR'&&screen==='game'&&!gameOver)startLevel(currentLevel);
+ if((e.code==='KeyX'||e.code==='KeyK')&&!e.repeat)usePower();
+});
 addEventListener('keyup',e=>{keys[e.code]=false});
 document.querySelectorAll('[data-hold]').forEach(b=>{const k=b.dataset.hold;const down=e=>{e.preventDefault();try{b.setPointerCapture(e.pointerId)}catch(_){}touch[k]=true;if(k==='jump')keys._jumpPressed=true;buzz(8)};const up=e=>{e.preventDefault();touch[k]=false};b.addEventListener('pointerdown',down);['pointerup','pointercancel','lostpointercapture'].forEach(ev=>b.addEventListener(ev,up))});
 document.querySelectorAll('[data-tap]').forEach(b=>b.addEventListener('pointerdown',e=>{e.preventDefault();usePower()}));
@@ -657,14 +716,12 @@ boot();
 })();
 </script>
 <script>
-      window.Eitaa.WebApp.ready();
-      window.Eitaa.WebApp.expand();
-
-      window.Eitaa.WebApp.disableVerticalSwipes();
+      (function(){var app=window.Eitaa&&window.Eitaa.WebApp;if(!app)return;
+      ['ready','expand'].forEach(function(f){try{app[f]&&app[f]()}catch(e){}})})();
     </script>
 <script>
 /* جلوگیری از اسکرول/کشیدن صفحه؛ فقط پنل‌های قابل‌اسکرول مجازند */
-document.addEventListener('touchmove',function(e){if(e.target.closest&&e.target.closest('input,select'))return;var el=e.target.closest&&e.target.closest('.screen .panel, .screen');if(!el||el.scrollHeight<=el.clientHeight+1)e.preventDefault()},{passive:false});
+document.addEventListener('touchmove',function(e){if(e.target.closest&&e.target.closest('input,select'))return;var el=e.target.closest&&e.target.closest('.screen .panel, .screen, .resultbox');if(!el||el.scrollHeight<=el.clientHeight+1)e.preventDefault()},{passive:false});
 window.addEventListener('scroll',function(){window.scrollTo(0,0)},{passive:true});
 </script>
 </body>
