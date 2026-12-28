@@ -227,10 +227,12 @@ const eitaaApp=window.Eitaa&&window.Eitaa.WebApp;
 const backBtn=eitaaApp&&eitaaApp.BackButton;
 let lastBackAt=0;
 function syncBack(){
+ // Main menu: hide BackButton so Eitaa shows its close (X) button. Elsewhere: show Back.
+ const atMenu=screen==='menu';
  try{
-  // Keep Eitaa's native Back control visible even on the main menu.
-  // Hiding it on the menu can let the host interpret Back as an app-close action.
-  if(backBtn&&typeof backBtn.show==='function')backBtn.show();
+  if(backBtn){if(atMenu)backBtn.hide();else backBtn.show();}
+  const confirmFn=atMenu?'disableClosingConfirmation':'enableClosingConfirmation';
+  if(eitaaApp&&typeof eitaaApp[confirmFn]==='function')eitaaApp[confirmFn]();
  }catch(e){console.warn('Eitaa BackButton unavailable',e)}
 }
 function goBack(){
@@ -251,7 +253,9 @@ function goBack(){
  if(screen==='levels'){
   makeWorldCards();
   showScreen('worldScreen');
- }else if(screen==='worlds'||screen==='settings'||screen==='help'||screen==='records'){
+ }else if(screen==='menu'){
+   if(eitaaApp&&typeof eitaaApp.close==='function')eitaaApp.close();
+  }else if(screen==='worlds'||screen==='settings'||screen==='help'||screen==='records'){
   showScreen('menu');
  }
 }
@@ -269,9 +273,8 @@ try{
    goBack();
   });
  }catch(historyError){console.warn('Browser Back guard unavailable',historyError)}
- // Ask the Eitaa host to confirm before closing the mini-app. This is a
- // second safety layer; the history guard above handles normal WebView Back.
- if(eitaaApp&&typeof eitaaApp.enableClosingConfirmation==='function')eitaaApp.enableClosingConfirmation();
+ // Set the header button for the initial screen.
+ syncBack();
 }catch(e){console.warn('Could not initialize Eitaa Back handling',e)}
 function toast(msg){const t=$('toast');t.textContent=msg;t.style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.style.display='none'},2200)}
 function buzz(ms){if(navigator.vibrate&&TOUCH&&save.settings.touchOn)try{navigator.vibrate(ms)}catch(e){}}
